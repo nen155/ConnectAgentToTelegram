@@ -14,6 +14,7 @@ import { TaskRegistry, type TaskRecord } from './taskRegistry';
 import {
   ProcessRegistry,
   agentProcessMatchers,
+  isProcessAlive,
   listExternalAgentProcesses,
   stopProcessByPid,
   type AgentProcess,
@@ -95,8 +96,18 @@ export function buildSummary(text: string, durationMs: number, pending = 0, note
 export class CommandBridge {
   private readonly registry = new TaskRegistry();
   private readonly processes = new ProcessRegistry();
+  /** Estable durante toda la vida del puente: se calcula una vez y se publica. */
+  private readonly processMatchers: ProcessMatchers;
 
-  constructor(private readonly deps: BridgeDeps) {}
+  constructor(private readonly deps: BridgeDeps) {
+    const { agents } = deps.config;
+    this.processMatchers = agentProcessMatchers([
+      agents.devin.bin,
+      agents.opencode.bin,
+      agents.codex.bin,
+      agents.claude.bin
+    ]);
+  }
 
   async handleVoice(chatId: string, audioFile: string, notifier: Notifier, options: OrderOptions = {}): Promise<void> {
     const { transcriber, logger } = this.deps;
@@ -313,19 +324,24 @@ export class CommandBridge {
    * corren fuera (terminal del IDE). Es lo que se muestra al preguntar por la lentitud.
    */
   async listProcesses(): Promise<AgentProcess[]> {
-    const tracked = this.processes.list();
-    const { agents } = this.deps.config;
-    const matchers = agentProcessMatchers([
-      agents.devin.bin,
-      agents.opencode.bin,
-      agents.codex.bin,
-      agents.claude.bin
-    ]);
-
+    const tracked = this.pruneDeadProcesses();
     const listExternal = this.deps.listExternal ?? listExternalAgentProcesses;
-    const external = await listExternal(matchers);
+    const external = await listExternal(this.processMatchers);
     const trackedPids = new Set(tracked.map((item) => item.pid));
     return [...tracked, ...external.filter((item) => !trackedPids.has(item.pid))];
+  }
+
+  /**
+   * Quita del registro los procesos que ya no existen: si un CLI muere sin avisar (o se
+   * detuvo desde fuera), su pid no debe quedarse en el panel ni en la lista del bot.
+   */
+  private pruneDeadProcesses(): AgentProcess[] {
+    const alive: AgentProcess[] = [];
+    for (const item of this.processes.list()) {
+      if (isProcessAlive(item.pid)) alive.push(item);
+      else this.processes.remove(item.pid);
+    }
+    return alive;
   }
 
   /**
@@ -371,7 +387,8 @@ export class CommandBridge {
       current,
       queue: active.filter((task) => task.state === 'queued').length,
       sessions: this.deps.sessions?.() ?? [],
-      processes: this.processes.list()
+      processes: this.pruneDeadProcesses(),
+      processMatchers: this.processMatchers
     });
   }
 

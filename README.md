@@ -315,8 +315,10 @@ agente y cuánto lleva. **Doble clic** abre el panel de actividad:
 - **Tareas recientes**: últimas 8 con duración, sesión y el error si falló.
 - **Sesiones del agente (IDE y CLI)**: todas las sesiones recientes con su título, estado y tiempo desde
   la última actividad.
-- **Procesos del agente en marcha**: pid, agente, tiempo y si lo lanzó el puente o ya estaba. Selecciona
-  una fila y pulsa **Detener proceso** para cortarlo (pide confirmación).
+- **Procesos del agente en marcha**: pid, agente, tiempo y si lo lanzó el puente o ya estaba. Para
+  parar uno concreto: selecciónalo y pulsa **Detener proceso** (o botón derecho → *Detener este
+  proceso*, o doble clic). Siempre pide confirmación, y la selección se mantiene aunque el panel se
+  refresque cada 2 s.
 - Casilla **Iniciar con Windows** para activar o quitar el arranque automático sin salir del panel.
 - Botones para actualizar, reiniciar o detener el puente, detener un proceso y abrir el log.
 
@@ -429,7 +431,7 @@ tests/                  pruebas unitarias (jest + ts-jest)
 ```bash
 npm run dev         # recarga al guardar
 npm run typecheck   # tsc --noEmit
-npm test            # 174 pruebas
+npm test            # 177 pruebas
 npm run demo        # pipeline completo con mocks
 npm run smoke       # pipeline de audio real (requiere whisper + ffmpeg)
 ```

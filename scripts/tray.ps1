@@ -164,10 +164,30 @@ function Format-Duration([double]$Ms) {
 $script:procCache = @()
 $script:procCacheAt = 0
 
-function Get-ExternalAgentProcesses {
-    $names = @('devin.exe', 'opencode.exe', 'codex.exe', 'claude.exe')
+function Get-ExternalAgentProcesses($Matchers) {
+    # Se usan los mismos criterios que el puente: ruta exacta para los binarios absolutos
+    # y nombre para los que estan en el PATH. Asi Devin.exe (la app de escritorio) no
+    # aparece nunca: se llama igual que el CLI y matarla rompe el IDE.
+    $names = @()
+    $paths = @()
+    if ($Matchers) {
+        if ($Matchers.names) { $names = @($Matchers.names | ForEach-Object { ([string]$_).ToLower() }) }
+        if ($Matchers.paths) { $paths = @($Matchers.paths | ForEach-Object { ([string]$_).ToLower() }) }
+    }
+    if ($names.Count -eq 0 -and $paths.Count -eq 0) {
+        $names = @('opencode', 'opencode.exe', 'codex', 'codex.exe', 'claude', 'claude.exe')
+        $cli = Join-Path $env:LOCALAPPDATA 'devin\cli\bin\devin.exe'
+        $paths = @($cli.ToLower())
+    }
+
     try {
-        $rows = Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object { $names -contains ([string]$_.Name).ToLower() }
+        $rows = Get-CimInstance Win32_Process -ErrorAction Stop | Where-Object {
+            if (-not $_.Name) { return $false }
+            $exe = ''
+            if ($_.ExecutablePath) { $exe = $_.ExecutablePath.ToLower() }
+            if ($exe -and $exe.Contains('\programs\devin\')) { return $false }
+            ($names -contains $_.Name.ToLower()) -or ($exe -and ($paths -contains $exe))
+        }
         foreach ($row in $rows) {
             $started = 0
             try { $started = ([DateTimeOffset]$row.CreationDate).ToUnixTimeMilliseconds() } catch { $started = 0 }
@@ -190,7 +210,7 @@ function Get-AgentProcesses($Status) {
 
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     if (($now - $script:procCacheAt) -gt 5000) {
-        $script:procCache = @(Get-ExternalAgentProcesses)
+        $script:procCache = @(Get-ExternalAgentProcesses $(if ($Status) { $Status.processMatchers } else { $null }))
         $script:procCacheAt = $now
     }
 
@@ -203,6 +223,35 @@ function Stop-AgentProcess([int]$TargetPid) {
     & taskkill.exe /PID $TargetPid /T /F 2>&1 | Out-Null
     $script:procCacheAt = 0
     return ($LASTEXITCODE -eq 0)
+}
+
+# Detiene el proceso seleccionado en el panel (boton, menu contextual o doble clic).
+function Stop-SelectedProcess {
+    try {
+        $listView = $script:dashList
+        if (-not $listView) { return }
+        $selected = $listView.SelectedItems
+        if ($selected.Count -ne 1 -or -not $selected[0].Tag) { return }
+
+        $targetPid = [int]$selected[0].Tag
+        $detail = Limit-Text $selected[0].Text 120
+        $question = "Detener el proceso $targetPid?`n`n$detail`n`nSe pierde el trabajo en curso de esa orden."
+        $answer = [System.Windows.Forms.MessageBox]::Show(
+            $question, 'ConnectAgentToTelegram', 'YesNo', 'Warning')
+        if ($answer -ne 'Yes') { return }
+
+        $ok = Stop-AgentProcess $targetPid
+        if ($ok) {
+            Write-TrayLog ("Proceso $targetPid detenido desde el panel")
+        } else {
+            Write-TrayLog ("No pude detener el proceso $targetPid")
+        }
+        $script:dashSelectedPid = $null
+        if ($script:dashRefresh) { & $script:dashRefresh }
+        Update-Ui
+    } catch {
+        Write-TrayLog ("Error deteniendo el proceso: " + $_)
+    }
 }
 
 function Get-TaskStateLabel([string]$State) {
@@ -500,6 +549,20 @@ function Show-Dashboard {
     [void]$list.Groups.Add($groupAgentProcs)
     $form.Controls.Add($list)
 
+    # Menu contextual de la lista: detener el proceso de la fila seleccionada.
+    $procMenu = New-Object System.Windows.Forms.ContextMenuStrip
+    $procStopItem = New-Object System.Windows.Forms.ToolStripMenuItem 'Detener este proceso'
+    [void]$procMenu.Items.Add($procStopItem)
+    $list.ContextMenuStrip = $procMenu
+    $script:procStopItem = $procStopItem
+    $procStopItem.add_Click({ Stop-SelectedProcess })
+    $procMenu.add_Opening({
+        try {
+            $selected = $script:dashList.SelectedItems
+            $script:procStopItem.Enabled = [bool]($selected.Count -eq 1 -and $selected[0].Tag)
+        } catch { }
+    })
+
     $buttons = New-Object System.Windows.Forms.FlowLayoutPanel
     $buttons.Location = New-Object System.Drawing.Point 10, 380
     $buttons.Size = New-Object System.Drawing.Size 760, 40
@@ -577,9 +640,14 @@ function Show-Dashboard {
                 $headerLabel.Text = "Puente detenido. Actualizado: $(Get-Date -Format 'HH:mm:ss')"
             }
 
+            # La seleccion se recuerda por pid: el refresco reconstruye la lista cada 2 s y
+            # al perderla el boton "Detener proceso" se quedaba deshabilitado siempre.
+            if ($listView.SelectedItems.Count -eq 1 -and $listView.SelectedItems[0].Tag) {
+                $script:dashSelectedPid = [int]$listView.SelectedItems[0].Tag
+            }
+
             $listView.BeginUpdate()
             $listView.Items.Clear()
-
             $activeTasks = @()
             $recentTasks = @()
             $sessionList = @()
@@ -677,7 +745,23 @@ function Show-Dashboard {
                 [void]$listView.Items.Add($item)
             }
 
+            # Restaurar la seleccion (si el proceso sigue vivo) y ajustar el boton.
+            if ($script:dashSelectedPid) {
+                $restored = $false
+                foreach ($candidate in $listView.Items) {
+                    if ($candidate.Tag -and ([int]$candidate.Tag) -eq $script:dashSelectedPid) {
+                        $candidate.Selected = $true
+                        $candidate.Focused = $true
+                        try { $candidate.EnsureVisible() } catch { }
+                        $restored = $true
+                        break
+                    }
+                }
+                if (-not $restored) { $script:dashSelectedPid = $null }
+            }
+
             $listView.EndUpdate()
+            $script:dashStopProcessButton.Enabled = [bool]($listView.SelectedItems.Count -eq 1 -and $listView.SelectedItems[0].Tag)
             $script:dashAutostart.Checked = Test-Path $startupLnk
 
             $running = [bool]$bridgePid
@@ -714,34 +798,38 @@ function Show-Dashboard {
     $list.add_SelectedIndexChanged({
         try {
             $selected = $script:dashList.SelectedItems
-            $script:dashStopProcessButton.Enabled = ($selected.Count -eq 1 -and $selected[0].Tag)
+            if ($selected.Count -eq 1 -and $selected[0].Tag) {
+                $script:dashSelectedPid = [int]$selected[0].Tag
+                $script:dashStopProcessButton.Enabled = $true
+            } else {
+                $script:dashSelectedPid = $null
+                $script:dashStopProcessButton.Enabled = $false
+            }
         } catch { }
     })
 
-    $stopProcessButton.add_Click({
+    # Boton derecho: se selecciona la fila bajo el cursor para poder detener ESA.
+    $list.add_MouseDown({
+        param($sender, $eventArgs)
+        try {
+            if ($eventArgs.Button -ne [System.Windows.Forms.MouseButtons]::Right) { return }
+            $point = $script:dashList.PointToClient([System.Windows.Forms.Cursor]::Position)
+            $hit = $script:dashList.GetItemAt($point.X, $point.Y)
+            if (-not $hit) { return }
+            $script:dashList.SelectedItems.Clear()
+            $hit.Selected = $true
+            $hit.Focused = $true
+        } catch { }
+    })
+
+    $list.add_DoubleClick({
         try {
             $selected = $script:dashList.SelectedItems
-            if ($selected.Count -ne 1 -or -not $selected[0].Tag) { return }
-
-            $targetPid = [int]$selected[0].Tag
-            $detail = Limit-Text $selected[0].Text 120
-            $question = "Detener el proceso $targetPid?`n`n$detail`n`nSe pierde el trabajo en curso de esa orden."
-            $answer = [System.Windows.Forms.MessageBox]::Show(
-                $question, 'ConnectAgentToTelegram', 'YesNo', 'Warning')
-            if ($answer -ne 'Yes') { return }
-
-            $ok = Stop-AgentProcess $targetPid
-            if ($ok) {
-                Write-TrayLog ("Proceso $targetPid detenido desde el panel")
-            } else {
-                Write-TrayLog ("No pude detener el proceso $targetPid")
-            }
-            & $script:dashRefresh
-            Update-Ui
-        } catch {
-            Write-TrayLog ("Error deteniendo el proceso: " + $_)
-        }
+            if ($selected.Count -eq 1 -and $selected[0].Tag) { Stop-SelectedProcess }
+        } catch { }
     })
+
+    $stopProcessButton.add_Click({ Stop-SelectedProcess })
     $stopButton.add_Click({
         try { Stop-Bridge; & $script:dashRefresh; Update-Ui } catch { Write-TrayLog ("Error al detener: " + $_) }
     })

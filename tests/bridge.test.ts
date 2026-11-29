@@ -313,6 +313,16 @@ describe('CommandBridge', () => {
     expect(killProcess).toHaveBeenCalledWith(4242);
   });
 
+  it('publica los matchers de proceso para que la bandeja filtre igual', async () => {
+    const { bridge, publish } = await setup();
+
+    await bridge.refreshStatus();
+
+    const snapshot = publish.mock.calls.at(-1)?.[1] as { processMatchers?: { names: string[] } };
+    expect(snapshot.processMatchers?.names).toContain('devin');
+    expect(snapshot.processMatchers?.names).toContain('opencode');
+  });
+
   it('responde con el error sin romper el proceso', async () => {
     const run = jest.fn(async () => {
       throw new Error('Devin CLI no tiene sesion iniciada');

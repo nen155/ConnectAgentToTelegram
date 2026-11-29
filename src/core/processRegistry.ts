@@ -157,6 +157,18 @@ export async function listExternalAgentProcesses(matchers: ProcessMatchers): Pro
   }
 }
 
+/** `true` si el proceso sigue vivo (senal 0: no lo mata, solo comprueba). */
+export function isProcessAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    // EPERM = existe pero no tenemos permiso para senalizarlo.
+    return (error as NodeJS.ErrnoException).code === 'EPERM';
+  }
+}
+
 /** Mata el arbol del proceso (Windows: taskkill /T /F). */
 export async function stopProcessByPid(pid: number): Promise<boolean> {
   if (!Number.isInteger(pid) || pid <= 0) return false;

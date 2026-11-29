@@ -1,5 +1,6 @@
-import { agentProcessMatchers, ProcessRegistry } from '../src/core/processRegistry';
+import { agentProcessMatchers, isProcessAlive, ProcessRegistry } from '../src/core/processRegistry';
 import { formatProcessList, isDelayQuestion } from '../src/telegram/bot';
+import { runCommand } from '../src/util/process';
 
 const startedAt = Date.now() - 12 * 60 * 1000;
 
@@ -31,8 +32,33 @@ describe('ProcessRegistry', () => {
   });
 });
 
-describe('isDelayQuestion', () => {
-  it('reconoce las preguntas por la lentitud', () => {
+describe('isProcessAlive', () => {
+  it('reconoce el proceso actual y descarta pids inexistentes', () => {
+    expect(isProcessAlive(process.pid)).toBe(true);
+    expect(isProcessAlive(999_999)).toBe(false);
+    expect(isProcessAlive(0)).toBe(false);
+  });
+});
+
+describe('runCommand con nietos', () => {
+  it('resuelve aunque un nieto herede los pipes del CLI', async () => {
+    // El nieto hereda stdout/stderr: sin la salida por `exit`, `close` no llegaria nunca
+    // y la orden se quedaria "Trabajando" para siempre.
+    const script = [
+      "const { spawn } = require('node:child_process');",
+      "spawn(process.execPath, ['-e', 'setTimeout(() => {}, 15000)'], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] }).unref();",
+      "console.log('listo');"
+    ].join('\n');
+
+    const started = Date.now();
+    const result = await runCommand(process.execPath, ['-e', script], { timeoutMs: 20_000 });
+
+    expect(result.stdout).toContain('listo');
+    expect(Date.now() - started).toBeLessThan(8_000);
+  }, 20_000);
+});
+
+describe('isDelayQuestion', () => {  it('reconoce las preguntas por la lentitud', () => {
     expect(isDelayQuestion('¿por qué tarda tanto?')).toBe(true);
     expect(isDelayQuestion('por que tarda tanto')).toBe(true);
     expect(isDelayQuestion('esta tardando mucho')).toBe(true);

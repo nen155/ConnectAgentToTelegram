@@ -17,7 +17,7 @@ Node 22 + TypeScript (CommonJS). Windows para TTS y bandeja; el resto es portabl
 | `npm run tray:lint` | valida la sintaxis de `scripts/tray.ps1` |
 | `npm run tray:install` / `tray:uninstall` | alta/baja del arranque con Windows |
 | `npm run typecheck` | `tsc --noEmit` (obligatorio antes de dar algo por terminado) |
-| `npm test` | jest + ts-jest (174 pruebas) |
+| `npm test` | jest + ts-jest (177 pruebas) |
 | `npm run smoke` | pipeline de audio real: TTS -> OGG/Opus -> whisper.cpp -> texto |
 | `npm run check:telegram` | valida el token del bot y avisa si hay webhook (incompatible con long polling) |
 | `npm run check:agent` | ejecuta una orden real por el adaptador del agente (`AGENT`); `check:devin` es alias |
@@ -181,8 +181,19 @@ Node 22 + TypeScript (CommonJS). Windows para TTS y bandeja; el resto es portabl
   60 caracteres como maximo, para no secuestrar ordenes) muestran el listado con botones
   `proc:stop:<pid>` y `proc:list`. La allowlist del middleware tambien cubre los callbacks.
 - **Bandeja**: el panel tiene el grupo "Procesos del agente en marcha" con `$item.Tag = pid` y el
-  boton "Detener proceso" (pide confirmacion). La consulta CIM se cachea 5 s para no refrescar el
-  panel cada 2 s con una consulta lenta.
+  boton "Detener proceso" (pide confirmacion; tambien con boton derecho y doble clic). La seleccion
+  se guarda por **pid** antes de reconstruir la lista: el refresco es cada 2 s y, si se pierde, el
+  boton queda deshabilitado siempre.
+- **La bandeja filtra con los mismos criterios que el puente**: el puente publica
+  `processMatchers` en `status.json` (nombres y rutas) y `Get-ExternalAgentProcesses` lo usa, con
+  el mismo filtro de `\programs\devin\`. Filtrar solo por nombre llenaba el panel con las ~30
+  instancias de `Devin.exe` de la app de escritorio.
+- **`runCommand` resuelve tambien por `exit`**: `close` espera a que se cierren los pipes, y si el
+  CLI lanza un nieto que los hereda (MCP, un shell) el proceso muere pero la orden se queda
+  "Trabajando" para siempre, sin proceso que detener. Al salir el proceso se da un margen de 2 s
+  para vaciar la salida y se resuelve igualmente.
+- **Los pids muertos se descartan** (`isProcessAlive`, senal 0) al publicar el estado y al listar:
+  un CLI que muere sin avisar no debe quedarse en el panel ni en los botones del bot.
 
 ## Convenciones del proyecto
 

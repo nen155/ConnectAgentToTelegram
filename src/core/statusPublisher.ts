@@ -2,7 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { TaskSnapshot } from './taskRegistry';
 import type { SessionSnapshot } from './sessionMonitor';
-import type { AgentProcess } from './processRegistry';
+import type { AgentProcess, ProcessMatchers } from './processRegistry';
 
 export type BridgeState = 'idle' | 'transcribing' | 'working' | 'replying';
 
@@ -15,6 +15,8 @@ export interface StatusSnapshot {
   sessions?: SessionSnapshot[];
   /** Procesos del agente lanzados por el puente (pid, orden y tiempo). */
   processes?: AgentProcess[];
+  /** Como reconocer los procesos del agente fuera del puente (la bandeja usa lo mismo). */
+  processMatchers?: ProcessMatchers;
 }
 
 export interface BridgeStatus extends Required<Omit<StatusSnapshot, 'current'>> {
@@ -41,6 +43,7 @@ export class StatusPublisher {
       recent: snapshot.recent ?? [],
       sessions: snapshot.sessions ?? [],
       processes: snapshot.processes ?? [],
+      processMatchers: snapshot.processMatchers ?? { names: [], paths: [] },
       ...(snapshot.current ? { current: snapshot.current } : {})
     };
 

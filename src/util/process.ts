@@ -59,8 +59,16 @@ export function runCommand(bin: string, args: string[], options: CommandOptions 
     let stdout = '';
     let stderr = '';
     let timedOut = false;
+    let settled = false;
 
     if (child.pid) options.onSpawn?.(child.pid);
+
+    const finish = (code: number, wasTimedOut: boolean): void => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      resolve({ stdout, stderr, code, timedOut: wasTimedOut });
+    };
 
     const timer = options.timeoutMs
       ? setTimeout(() => {
@@ -82,13 +90,30 @@ export function runCommand(bin: string, args: string[], options: CommandOptions 
     });
 
     child.on('error', (error) => {
+      if (settled) return;
+      settled = true;
       if (timer) clearTimeout(timer);
       reject(new Error(`No se pudo ejecutar "${bin}": ${error.message}`));
     });
 
-    child.on('close', (code) => {
-      if (timer) clearTimeout(timer);
-      resolve({ stdout, stderr, code: code ?? -1, timedOut });
+    child.on('close', (code) => finish(code ?? -1, timedOut));
+
+    // `close` espera a que se cierren los pipes. Si el CLI lanza un nieto que los hereda
+    // (MCP, un shell...), el proceso muere pero `close` no llega nunca y la orden se queda
+    // "Trabajando" para siempre, sin proceso que detener. Al salir el proceso se da un
+    // margen para vaciar la salida y se resuelve igualmente.
+    child.on('exit', (code) => {
+      const settleAfterExit = setTimeout(() => {
+        if (settled) return;
+        try {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+        } catch {
+          // Los pipes ya estaban cerrados.
+        }
+        finish(code ?? -1, timedOut);
+      }, 2_000);
+      settleAfterExit.unref();
     });
   });
 }
