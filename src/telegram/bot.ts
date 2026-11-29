@@ -63,8 +63,12 @@ const helpText = (agentLabel: string): string =>
   'Comandos:',
   '/new - empezar un hilo de conversacion nuevo',
   '/status - estado del puente y de la sesion',
+  '/procesos - lo que esta ejecutando el agente, con botones para detener',
   '/voices - voces TTS instaladas en Windows',
-  '/help - esta ayuda'
+  '/help - esta ayuda',
+  '',
+  'Tambien entiendo frases: "que procesos hay", "para el proceso 1234",',
+  '"deten el ultimo", "para todos los procesos", "para el proceso de devin".'
 ].join('\n');
 
 async function sendLongText(ctx: Context, text: string): Promise<{ messageId?: number }> {
@@ -116,24 +120,137 @@ async function downloadVoiceFile(
 
 const MAX_PROCESS_BUTTONS = 8;
 
+/** Minusculas, sin acentos ni signos y con los espacios colapsados, para comparar intenciones. */
+function normalizeText(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[¿?¡!.,;:()]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /**
  * "¿Por qué tarda tanto?" no es una orden: es una pregunta sobre lo que hay en marcha.
  * Se exige que el mensaje sea corto para no secuestrar ordenes que mencionen la lentitud.
  */
 export function isDelayQuestion(text: string): boolean {
-  // Sin acentos ni signos: "¿por qué tarda tanto?" y "por que tarda tanto" son lo mismo.
-  const clean = text
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim();
+  const clean = normalizeText(text);
   if (!clean || clean.length > 60) return false;
   return (
     /(por que|porque|pq)\s+(tarda|esta tardando|va lento|va tan lento|tarda tanto)/.test(clean) ||
-    /(esta|está)\s+tardando/.test(clean) ||
+    /esta\s+tardando/.test(clean) ||
     /tarda\s+(tanto|mucho)/.test(clean) ||
     /que\s+esta\s+haciendo/.test(clean)
   );
+}
+
+const PROCESS_WORDS = '(?:procesos?|pids?|tareas?|orden(?:es)?|ejecucion(?:es)?|process(?:es)?|tasks?)';
+
+/**
+ * "Que procesos hay", "lista los procesos", "que tienes en curso": piden el listado,
+ * no son una orden. Las formas son estrictas para no capturar ordenes que hablen de
+ * procesos ("revisa los procesos en curso del servidor" pasa al agente).
+ */
+export function isProcessListQuestion(text: string): boolean {
+  const clean = normalizeText(text);
+  if (!clean || clean.length > 70) return false;
+  if (parseStopIntent(clean)) return false;
+
+  return (
+    // "que procesos hay", "cuales tareas tienes", "cuantos procesos van"
+    new RegExp(`^(?:que|cuales|cuantos|cuantas)\\s+\\w*\\s*${PROCESS_WORDS}\\b`).test(clean) ||
+    // "que tienes en curso", "que esta corriendo", "que hay en marcha"
+    /^(?:que|cuales)\s+\w+\s+(?:en\s+)?(?:curso|marcha|corriendo|activos?|ejecutando|ejecutandose|lanzados?|abiertos?)\s*$/.test(
+      clean
+    ) ||
+    // "lista los procesos", "muestrame las tareas en curso", "dime que procesos hay"
+    new RegExp(
+      `^(?:lista|listame|muestrame|muestra|ensename|dime|ver|cuentame|quiero ver)\\s+\\w*\\s*${PROCESS_WORDS}\\b`
+    ).test(clean) ||
+    // "procesos", "procesos en curso", "tareas activas" (el mensaje entero)
+    new RegExp(
+      `^${PROCESS_WORDS}(?:\\s+(?:en\\s+)?(?:curso|marcha|activos?|activas?|corriendo|lanzados?|ejecucion|abiertos?))?$`
+    ).test(clean) ||
+    // "hay algun proceso corriendo", "tienes algun proceso en marcha"
+    new RegExp(`^(?:hay|tienes)\\s+(?:algun|alguna)\\s+${PROCESS_WORDS}\\b`).test(clean)
+  );
+}
+
+export type StopIntent =
+  | { kind: 'pid'; pid: number }
+  | { kind: 'ordinal'; index: number }
+  | { kind: 'all' }
+  | { kind: 'name'; filter: string }
+  | { kind: 'unspecified' };
+
+const STOP_VERBS =
+  '(?:para|parar|deten|detene|detener|detened|mata|matar|cancela|cancelar|cierra|cerrar|termina|terminar|finaliza|finalizar|stop|kill)';
+const STOP_ARTICLE = '(?:el|la|los|las|al|este|ese|esta|esa|estos|esas|esos|aquel|aquella|the)';
+const ORDINAL_INDEX: Record<string, number> = {
+  primero: 0, primera: 0,
+  segundo: 1, segunda: 1,
+  tercero: 2, tercera: 2,
+  cuarto: 3, cuarta: 3,
+  quinto: 4, quinta: 4,
+  sexto: 5, sexta: 5,
+  septimo: 6, septima: 6,
+  octavo: 7, octava: 7,
+  noveno: 8, novena: 8,
+  decimo: 9, decima: 9,
+  ultimo: -1, ultima: -1,
+  penultimo: -2, penultima: -2
+};
+const ORDINAL_WORDS = Object.keys(ORDINAL_INDEX).join('|');
+
+/**
+ * "Para el proceso 1234", "deten el ultimo", "mata todos los procesos",
+ * "para el proceso de devin": intencion de detener procesos del agente.
+ * Las formas son estrictas para que "para que el login funcione" siga siendo una orden.
+ */
+export function parseStopIntent(text: string): StopIntent | null {
+  const clean = normalizeText(text);
+  if (!clean || clean.length > 80) return null;
+
+  // "matalo", "detenla", "paralos": el pronombre va pegado al verbo.
+  const fused = clean.match(/^(?:mata|deten|para|cancela|cierra|termina|finaliza|mata)(lo|la|los|las)$/);
+  if (fused) return (fused[1]?.length ?? 0) > 2 ? { kind: 'all' } : { kind: 'unspecified' };
+
+  const match = clean.match(new RegExp(`^${STOP_VERBS}\\s+(?:${STOP_ARTICLE}\\s+)?(.+)$`));
+  const rest = match?.[1];
+  if (!rest) return null;
+
+  // "1234", "proceso 1234", "pid 1234"
+  let inner = rest.match(new RegExp(`^(?:${PROCESS_WORDS}\\s+)?(\\d{3,7})$`));
+  if (inner) return { kind: 'pid', pid: Number(inner[1]) };
+
+  // "primero", "la ultima", "segundo proceso", "tarea penultima"
+  inner = rest.match(new RegExp(`^(?:${PROCESS_WORDS}\\s+)?(${ORDINAL_WORDS})(?:\\s+${PROCESS_WORDS})?$`));
+  if (inner) return { kind: 'ordinal', index: ORDINAL_INDEX[inner[1] ?? ''] ?? 0 };
+
+  // "todos los procesos", "todas las tareas", "los procesos" (plural a secas)
+  if (
+    new RegExp(`^(?:todos?|todas?)(?:\\s+(?:los|las|el|lo)\\s+${PROCESS_WORDS})?$`).test(rest) ||
+    /^(?:procesos|pids|tareas|ordenes|ejecuciones|processes|tasks)$/.test(rest)
+  ) {
+    return { kind: 'all' };
+  }
+
+  // "el proceso de devin", "la tarea del login", "el proceso llamado build"
+  inner = rest.match(
+    new RegExp(`^${PROCESS_WORDS}\\s+(?:de|del|llamado|llamada|con nombre)\\s+([a-z0-9][\\w.-]*)$`)
+  );
+  if (inner?.[1]) {
+    return /^\d+$/.test(inner[1])
+      ? { kind: 'pid', pid: Number(inner[1]) }
+      : { kind: 'name', filter: inner[1] };
+  }
+
+  // "el proceso", "la orden": sin referencia; se resuelve despues (uno solo o preguntar).
+  if (new RegExp(`^${PROCESS_WORDS}$`).test(rest)) return { kind: 'unspecified' };
+
+  return null;
 }
 
 function formatElapsed(ms: number): string {
@@ -285,6 +402,107 @@ export function createTelegramBot(deps: BotDeps): Bot {
     await renderProcesses(ctx, 'edit');
   });
 
+  /**
+   * Resuelve a que procesos se refiere la intencion y los detiene. Solo se
+   * paran pids que estan en la lista (lo garantiza bridge.stopProcess).
+   */
+  const handleStopIntent = async (ctx: Context, intent: StopIntent): Promise<void> => {
+    try {
+      const processes = await bridge.listProcesses();
+      if (processes.length === 0) {
+        await ctx.reply('🔎 No hay ningun proceso del agente en marcha ahora mismo.');
+        return;
+      }
+
+      let targets: AgentProcess[] = [];
+      switch (intent.kind) {
+        case 'pid': {
+          const found = processes.find((item) => item.pid === intent.pid);
+          if (!found) {
+            await ctx.reply(`El proceso ${intent.pid} ya no esta en marcha.`);
+            await renderProcesses(ctx, 'reply');
+            return;
+          }
+          targets = [found];
+          break;
+        }
+        case 'ordinal': {
+          const index = intent.index < 0 ? processes.length + intent.index : intent.index;
+          const found = processes[index];
+          if (!found) {
+            await ctx.reply(`Solo hay ${processes.length} proceso(s) en marcha; ese no existe.`);
+            await renderProcesses(ctx, 'reply');
+            return;
+          }
+          targets = [found];
+          break;
+        }
+        case 'all':
+          targets = processes;
+          break;
+        case 'name': {
+          const matches = processes.filter((item) =>
+            normalizeText(`${item.agent} ${item.label} ${item.prompt} ${item.commandLine ?? ''}`).includes(
+              intent.filter
+            )
+          );
+          if (matches.length === 0) {
+            await ctx.reply(`No encuentro ningun proceso que coincida con "${intent.filter}".`);
+            await renderProcesses(ctx, 'reply');
+            return;
+          }
+          if (matches.length > 1) {
+            await ctx.reply(`Hay ${matches.length} procesos que coinciden con "${intent.filter}". Cual paro?`);
+            await renderProcesses(ctx, 'reply');
+            return;
+          }
+          targets = matches;
+          break;
+        }
+        case 'unspecified': {
+          if (processes.length === 1) {
+            targets = processes;
+          } else {
+            await ctx.reply(`Hay ${processes.length} procesos en marcha. Cual paro?`);
+            await renderProcesses(ctx, 'reply');
+            return;
+          }
+          break;
+        }
+      }
+
+      const lines: string[] = [];
+      for (const target of targets) {
+        const result = await bridge.stopProcess(target.pid);
+        const elapsed = formatElapsed(Date.now() - target.startedAt);
+        lines.push(
+          result.stopped
+            ? `⛔ Detenido el proceso ${target.pid} (${target.label} · ${elapsed}).`
+            : `❌ No pude detener el proceso ${target.pid}${result.reason ? `: ${result.reason}` : ''}.`
+        );
+      }
+      await sendLongText(ctx, lines.join('\n'));
+
+      const remaining = await bridge.listProcesses();
+      if (remaining.length > 0) await renderProcesses(ctx, 'reply');
+    } catch (error) {
+      logger.warn('No pude detener el proceso', error);
+      await ctx.reply('No pude detener el proceso.');
+    }
+  };
+
+  /** Listados, preguntas por la lentitud e instrucciones de detener: true si era una de esas. */
+  const handleProcessIntent = async (ctx: Context, text: string): Promise<boolean> => {
+    if (isDelayQuestion(text) || isProcessListQuestion(text)) {
+      await renderProcesses(ctx, 'reply');
+      return true;
+    }
+    const intent = parseStopIntent(text);
+    if (!intent) return false;
+    await handleStopIntent(ctx, intent);
+    return true;
+  };
+
   bot.on(['message:voice', 'message:audio'], async (ctx) => {
     const chatId = String(ctx.chat.id);
     const fileId = ctx.message.voice?.file_id ?? ctx.message.audio?.file_id;
@@ -294,8 +512,21 @@ export function createTelegramBot(deps: BotDeps): Bot {
     try {
       const audioPath = await downloadVoiceFile(ctx, fileId, config.paths.tmp, config.telegram.token);
       const repliedProject = replyRoutes.resolve(ctx.message.reply_to_message?.message_id)?.project;
+      // "Que procesos hay" o "para el proceso 1234" dichos de voz se atienden
+      // como intencion de control, no como orden para el agente.
+      const control = async (transcript: string): Promise<boolean> => {
+        if (!isDelayQuestion(transcript) && !isProcessListQuestion(transcript) && !parseStopIntent(transcript)) {
+          return false;
+        }
+        await ctx.reply(`🎧 Entendido: "${transcript}"`);
+        await handleProcessIntent(ctx, transcript);
+        return true;
+      };
       void bridge
-        .handleVoice(chatId, audioPath, notifier, repliedProject ? { project: repliedProject } : {})
+        .handleVoice(chatId, audioPath, notifier, {
+          ...(repliedProject ? { project: repliedProject } : {}),
+          control
+        })
         .catch((error) => logger.error('Fallo el flujo de voz', error))
         .finally(() => fs.rm(audioPath, { force: true }).catch(() => undefined));
     } catch (error) {
@@ -309,11 +540,9 @@ export function createTelegramBot(deps: BotDeps): Bot {
     const text = ctx.message.text.trim();
     if (!text || text.startsWith('/')) return;
 
-    // "¿Por qué tarda tanto?" se responde con lo que hay en marcha, no como orden nueva.
-    if (isDelayQuestion(text)) {
-      await renderProcesses(ctx, 'reply');
-      return;
-    }
+    // Listados ("que procesos hay"), preguntas por la lentitud e instrucciones
+    // de detener ("para el proceso 1234") se atienden aqui, sin llegar al agente.
+    if (await handleProcessIntent(ctx, text)) return;
 
     const notifier = createNotifier(ctx);
     void bridge

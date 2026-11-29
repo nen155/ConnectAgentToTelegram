@@ -1,5 +1,10 @@
 import { agentProcessMatchers, isProcessAlive, ProcessRegistry } from '../src/core/processRegistry';
-import { formatProcessList, isDelayQuestion } from '../src/telegram/bot';
+import {
+  formatProcessList,
+  isDelayQuestion,
+  isProcessListQuestion,
+  parseStopIntent
+} from '../src/telegram/bot';
 import { runCommand } from '../src/util/process';
 
 const startedAt = Date.now() - 12 * 60 * 1000;
@@ -70,6 +75,77 @@ describe('isDelayQuestion', () => {  it('reconoce las preguntas por la lentitud'
     expect(
       isDelayQuestion('revisa por que tarda tanto el arranque del servicio y documenta el resultado')
     ).toBe(false);
+  });
+});
+
+describe('isProcessListQuestion', () => {
+  it('reconoce las formas de pedir el listado', () => {
+    expect(isProcessListQuestion('qué procesos hay')).toBe(true);
+    expect(isProcessListQuestion('que procesos estan corriendo')).toBe(true);
+    expect(isProcessListQuestion('cuantos procesos hay en curso')).toBe(true);
+    expect(isProcessListQuestion('lista los procesos')).toBe(true);
+    expect(isProcessListQuestion('muéstrame los procesos en curso')).toBe(true);
+    expect(isProcessListQuestion('dime que procesos hay')).toBe(true);
+    expect(isProcessListQuestion('procesos en curso')).toBe(true);
+    expect(isProcessListQuestion('qué tienes en curso')).toBe(true);
+    expect(isProcessListQuestion('hay algún proceso corriendo')).toBe(true);
+  });
+
+  it('no secuestra ordenes que hablen de procesos', () => {
+    expect(isProcessListQuestion('arregla el proceso de login')).toBe(false);
+    expect(isProcessListQuestion('revisa los procesos en curso del servidor y arregla el fallo')).toBe(false);
+    expect(isProcessListQuestion('el proceso de arranque va lento, optimizalo')).toBe(false);
+    expect(isProcessListQuestion('para el proceso 1234')).toBe(false);
+  });
+});
+
+describe('parseStopIntent', () => {
+  it('reconoce el pid explicito', () => {
+    expect(parseStopIntent('para el proceso 1234')).toEqual({ kind: 'pid', pid: 1234 });
+    expect(parseStopIntent('deten el proceso 4321')).toEqual({ kind: 'pid', pid: 4321 });
+    expect(parseStopIntent('mata pid 5678')).toEqual({ kind: 'pid', pid: 5678 });
+    expect(parseStopIntent('para 12345')).toEqual({ kind: 'pid', pid: 12345 });
+    expect(parseStopIntent('kill 4321')).toEqual({ kind: 'pid', pid: 4321 });
+  });
+
+  it('reconoce ordinales, incluidos ultimo y penultimo', () => {
+    expect(parseStopIntent('para el primero')).toEqual({ kind: 'ordinal', index: 0 });
+    expect(parseStopIntent('deten la segunda')).toEqual({ kind: 'ordinal', index: 1 });
+    expect(parseStopIntent('para el ultimo proceso')).toEqual({ kind: 'ordinal', index: -1 });
+    expect(parseStopIntent('mata el penultimo')).toEqual({ kind: 'ordinal', index: -2 });
+  });
+
+  it('reconoce todos', () => {
+    expect(parseStopIntent('para todos los procesos')).toEqual({ kind: 'all' });
+    expect(parseStopIntent('deten todas las tareas')).toEqual({ kind: 'all' });
+    expect(parseStopIntent('para los procesos')).toEqual({ kind: 'all' });
+    expect(parseStopIntent('paralos')).toEqual({ kind: 'all' });
+  });
+
+  it('reconoce el nombre despues de de/del/llamado', () => {
+    expect(parseStopIntent('para el proceso de devin')).toEqual({ kind: 'name', filter: 'devin' });
+    expect(parseStopIntent('deten la tarea del login')).toEqual({ kind: 'name', filter: 'login' });
+    expect(parseStopIntent('mata el proceso llamado build')).toEqual({ kind: 'name', filter: 'build' });
+  });
+
+  it('reconoce la forma sin referencia', () => {
+    expect(parseStopIntent('para el proceso')).toEqual({ kind: 'unspecified' });
+    expect(parseStopIntent('deten esta tarea')).toEqual({ kind: 'unspecified' });
+    expect(parseStopIntent('cancela la orden')).toEqual({ kind: 'unspecified' });
+    expect(parseStopIntent('matalo')).toEqual({ kind: 'unspecified' });
+  });
+
+  it('no secuestra ordenes normales', () => {
+    expect(parseStopIntent('para que el proceso funcione')).toBeNull();
+    expect(parseStopIntent('arregla el proceso de login')).toBeNull();
+    expect(parseStopIntent('reinicia el proceso del servidor')).toBeNull();
+    expect(parseStopIntent('para el 12')).toBeNull();
+    expect(parseStopIntent('mata el proceso de devin que esta colgado')).toBeNull();
+    expect(
+      parseStopIntent(
+        'para el proceso que arregla el login porque se quedo colgado y ahora no responde el servidor'
+      )
+    ).toBeNull();
   });
 });
 

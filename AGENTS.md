@@ -177,9 +177,14 @@ Node 22 + TypeScript (CommonJS). Windows para TTS y bandeja; el resto es portabl
   "Token inesperado" y el script falla con codigo 1 (silencioso si no se mira el codigo).
 - **Solo se detienen pids de la lista.** `stopProcess(pid)` comprueba que el pid este en
   `listProcesses()` antes de `taskkill /T /F`: un callback de Telegram no puede matar cualquier cosa.
-- **Telegram**: `/procesos` y la pregunta de lentitud (`isDelayQuestion`: sin acentos y mensaje de
-  60 caracteres como maximo, para no secuestrar ordenes) muestran el listado con botones
-  `proc:stop:<pid>` y `proc:list`. La allowlist del middleware tambien cubre los callbacks.
+- **Telegram**: `/procesos`, la pregunta de lentitud (`isDelayQuestion`: sin acentos y mensaje de
+  60 caracteres como maximo, para no secuestrar ordenes) y la pregunta por el listado
+  (`isProcessListQuestion`: "que procesos hay", "lista los procesos"...) muestran el listado con
+  botones `proc:stop:<pid>` y `proc:list`. Tambien se puede detener por texto o voz
+  (`parseStopIntent`: "para el proceso 1234", "deten el ultimo", "para todos los procesos",
+  "para el proceso de devin"): las formas son estrictas para no secuestrar ordenes, y si la
+  referencia es ambigua se muestra el listado para elegir. La voz usa el hook `OrderOptions.control`
+  de `handleVoice`. La allowlist del middleware tambien cubre los callbacks.
 - **Bandeja**: el panel tiene el grupo "Procesos del agente en marcha" con `$item.Tag = pid` y el
   boton "Detener proceso" (pide confirmacion; tambien con boton derecho y doble clic). La seleccion
   se guarda por **pid** antes de reconstruir la lista: el refresco es cada 2 s y, si se pierde, el

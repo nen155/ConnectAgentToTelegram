@@ -36,6 +36,11 @@ export interface Notifier {
 export interface OrderOptions {
   /** Proyecto forzado (p. ej. porque la orden responde a un mensaje de ese proyecto). */
   project?: string;
+  /**
+   * Intercepta el texto antes de tratarlo como orden (listados e instrucciones
+   * de detener procesos). true = ya atendido, no hay que lanzar nada.
+   */
+  control?: (text: string) => Promise<boolean>;
 }
 
 /** Sesion del IDE que corresponde al proyecto donde trabaja el puente. */
@@ -130,6 +135,13 @@ export class CommandBridge {
 
     if (!transcript) {
       await notifier.text('🎧 No entendi nada en el audio. Prueba a hablar un poco mas cerca del microfono.');
+      await this.publishStatus();
+      return;
+    }
+
+    // Una intencion de control ("que procesos hay", "para el proceso 1234") dicha
+    // de voz se atiende en el canal: no es trabajo para el agente.
+    if (await (options.control?.(transcript) ?? false)) {
       await this.publishStatus();
       return;
     }

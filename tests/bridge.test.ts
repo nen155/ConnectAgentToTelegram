@@ -430,6 +430,28 @@ describe('CommandBridge', () => {
     await bridge.handleVoice('42', 'silencio.ogg', notifier);
     expect(notifier.texts.join(' ')).toContain('No entendi nada');
   });
+
+  it('una intencion de control por voz se atiende sin lanzar la orden', async () => {
+    const { bridge, run } = await setup({ transcribe: jest.fn(async () => 'que procesos hay') });
+    const notifier = makeNotifier();
+    const control = jest.fn(async (_text: string) => true);
+
+    await bridge.handleVoice('42', 'audio.ogg', notifier, { control });
+
+    expect(control).toHaveBeenCalledWith('que procesos hay');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('si el control no la reconoce, la transcripcion sigue como orden normal', async () => {
+    const { bridge, run } = await setup();
+    const notifier = makeNotifier();
+    const control = jest.fn(async (_text: string) => false);
+
+    await bridge.handleVoice('42', 'audio.ogg', notifier, { control });
+
+    expect(control).toHaveBeenCalledWith('arregla el bug del login');
+    expect(run).toHaveBeenCalled();
+  });
 });
 
 describe('buildSummary', () => {

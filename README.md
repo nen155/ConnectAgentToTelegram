@@ -162,6 +162,7 @@ npm run check:agent      # ejecuta una orden real por el adaptador del agente (A
 - `/new` — empieza un hilo limpio (olvida la sesión anterior).
 - `/status` — carpeta de trabajo, permisos, cola, sesión y comprobaciones pendientes.
 - `/procesos` — qué está ejecutando el agente ahora mismo, con un botón para detener cada uno.
+  También por escrito o de voz: *"qué procesos hay"*, *"lista los procesos"*.
 - `/voices` — voces TTS instaladas (para elegir `TTS_VOICE`).
 - `/help` — ayuda.
 
@@ -192,6 +193,9 @@ Pulsa uno para detenerlo. Detener una orden corta el trabajo en curso.
 - Solo se listan los procesos del **CLI del agente**: la app de Devin Desktop se excluye a propósito
   (se reconoce por ruta), para que nadie la cierre desde el chat.
 - Al pulsar un botón se hace `taskkill /T /F` sobre ese árbol de procesos y se refresca la lista.
+- También se puede decir cuál parar por escrito o de voz: *"para el proceso 1234"*, *"detén el
+  primero"*, *"mata el último"*, *"para el proceso de devin"*, *"para todos los procesos"*. Solo se
+  detienen pids de la lista; si la referencia no es clara, el bot muestra el listado para elegir.
 - El pid se registra en el momento de lanzar la orden (`onSpawn`), así que los procesos del puente
   llevan su orden; los de la terminal del IDE aparecen como *(fuera del puente)* con su línea de
   comandos.

@@ -141,3 +141,64 @@ describe('allowlist de Telegram', () => {
     expect(sent.join(' ')).toContain('No autorizado');
   });
 });
+
+describe('procesos por texto', () => {
+  it('"que procesos hay" muestra el listado sin lanzar una orden', async () => {
+    const { sent, bridge } = await runUpdate([999], textUpdate(999, 'qué procesos hay en curso'));
+
+    expect(bridge.handlePrompt).not.toHaveBeenCalled();
+    expect(bridge.listProcesses).toHaveBeenCalled();
+    expect(sent.join(' ')).toContain('PID 4321');
+  });
+
+  it('"para el proceso 4321" detiene ese pid y ninguna orden llega al agente', async () => {
+    const { sent, bridge } = await runUpdate([999], textUpdate(999, 'para el proceso 4321'));
+
+    expect(bridge.stopProcess).toHaveBeenCalledWith(4321);
+    expect(bridge.handlePrompt).not.toHaveBeenCalled();
+    expect(sent.join(' ')).toContain('Detenido el proceso 4321');
+  });
+
+  it('"para el primero" detiene el primero de la lista', async () => {
+    const { bridge } = await runUpdate([999], textUpdate(999, 'para el primero'));
+
+    expect(bridge.stopProcess).toHaveBeenCalledWith(4321);
+  });
+
+  it('"para el proceso de devin" lo encuentra por nombre y lo detiene', async () => {
+    const { bridge } = await runUpdate([999], textUpdate(999, 'para el proceso de devin'));
+
+    expect(bridge.stopProcess).toHaveBeenCalledWith(4321);
+  });
+
+  it('"para el proceso de opencode" avisa si no coincide con nada', async () => {
+    const { sent, bridge } = await runUpdate([999], textUpdate(999, 'para el proceso de opencode'));
+
+    expect(bridge.stopProcess).not.toHaveBeenCalled();
+    expect(sent.join(' ')).toContain('No encuentro ningun proceso');
+  });
+
+  it('"para el segundo" avisa si no hay tantos procesos', async () => {
+    const { sent, bridge } = await runUpdate([999], textUpdate(999, 'para el segundo'));
+
+    expect(bridge.stopProcess).not.toHaveBeenCalled();
+    expect(sent.join(' ')).toContain('Solo hay 1 proceso');
+  });
+
+  it('"para todos los procesos" detiene todo lo listado', async () => {
+    const { bridge } = await runUpdate([999], textUpdate(999, 'para todos los procesos'));
+
+    expect(bridge.stopProcess).toHaveBeenCalledTimes(1);
+    expect(bridge.stopProcess).toHaveBeenCalledWith(4321);
+  });
+
+  it('una orden que habla de procesos sigue llegando al agente', async () => {
+    const { bridge } = await runUpdate(
+      [999],
+      textUpdate(999, 'revisa los procesos en curso del servidor y arregla el fallo')
+    );
+
+    expect(bridge.stopProcess).not.toHaveBeenCalled();
+    expect(bridge.handlePrompt).toHaveBeenCalled();
+  });
+});
