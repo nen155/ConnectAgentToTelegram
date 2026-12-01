@@ -35,6 +35,7 @@ public class WinEnum {
   [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder t, int c);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
+  [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
@@ -275,7 +276,20 @@ if (-not $handle) {
 }
 
 $root = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
-$promptControl = Find-PromptControl $root
+
+# Una ventana minimizada no renderiza su panel web y su arbol UIA queda vacio:
+# el compositor no existe hasta restaurarla. Se restaura antes de buscar.
+if ([WinEnum]::IsIconic($handle)) { [void][WinEnum]::ShowWindow($handle, 9) }
+
+# El panel web del IDE hidrata su arbol UIA de forma perezosa: tras restaurar la
+# ventana o cambiar de sesion el compositor puede tardar varios segundos en aparecer.
+# Una sola consulta daba falsos "SIN_INPUT": se reintenta antes de rendirse.
+$promptControl = $null
+for ($attempt = 0; $attempt -lt 15 -and -not $promptControl; $attempt++) {
+    $root = [System.Windows.Automation.AutomationElement]::FromHandle($handle)
+    $promptControl = Find-PromptControl $root
+    if (-not $promptControl) { Start-Sleep -Milliseconds 800 }
+}
 if (-not $promptControl) {
     Write-Output "SIN_INPUT: la ventana de '$Project' no expone el compositor"
     exit 3

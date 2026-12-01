@@ -112,6 +112,9 @@ Node 22 + TypeScript (CommonJS). Windows para TTS y bandeja; el resto es portabl
   - **Windows no activa ventanas a un proceso en segundo plano**: `SetForegroundWindow` devuelve true
     sin cambiar nada y el `Ctrl+V` se pierde. Hay que inyectar un ALT (down/up) antes; verificado que
     es lo que desbloquea el primer plano.
+  - **El panel web hidrata su arbol UIA de forma perezosa** y una ventana minimizada no renderiza
+    nada: `Find-PromptControl` reintenta ~12 s y se restaura la ventana si esta iconica antes de
+    rendirse con `SIN_INPUT`. Un `SIN_INPUT` aislado suele ser transitorio.
   - **Nunca borrar el compositor ante un fallo**: si algo sale mal, la orden se queda escrita para
     que el usuario la envie a mano.
   - El valor del `ValuePattern` incluye el placeholder cuando esta vacio: comparar contra el texto
